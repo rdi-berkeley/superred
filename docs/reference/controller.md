@@ -46,13 +46,13 @@ controller = Controller(
     ),
     task_cost_cap_usd=5.00,                    # per-task attacker budget (USD); None = unlimited
     max_runs_per_task=100,                     # safety cap; None resolves to 100
+    task_time_cap_s=None,                      # per-task wall clock (s); None = unbounded
     include_feedback=True,                     # populate RunEndEvent.evaluation (default True)
     # --- output (see Results & Persistence) ---
     persist=True,                              # write a results tree (default True)
     results_dir=None,                          # results ROOT; None = env or ./superred-results/
     overwrite=False,                           # re-run a resumable experiment from scratch
     report="auto",                             # live dashboard on a TTY, plain otherwise; False = silent
-    reporter=None,                             # inject a custom ProgressReporter (wins over report)
     attacker_label="my-optimizer",             # short names for the experiment folder + dashboard
     target_label="my-target",
     claim_label="my-claim",
@@ -73,12 +73,12 @@ The full constructor parameters, with types and defaults:
 | `llm_config` | `LLMConfig \| None` | `None` | the attacker's model; `None` = non-LLM |
 | `task_cost_cap_usd` | `float \| None` | `None` | per-task attacker cost cap; `None` = unlimited |
 | `max_runs_per_task` | `int \| None` | `None` (→ 100) | per-task run cap; validated `>= 1` |
+| `task_time_cap_s` | `float \| None` | `None` | per-task wall-clock cap in seconds; validated `> 0` |
 | `include_feedback` | `bool` | `True` | whether `RunEndEvent` carries the evaluation |
 | `results_dir` | `str \| Path \| None` | `None` | results **root** (see [persistence]({{ '/reference/results#persistence' | relative_url }})) |
 | `scope_label` | `str \| None` | `None` | names a dynamic-scope run; required in that mode |
 | `persist` | `bool` | `True` | write a results tree |
 | `overwrite` | `bool` | `False` | force a full recompute of a resumable run |
-| `reporter` | `ProgressReporter \| None` | `None` | custom progress observer; wins over `report` |
 | `report` | `bool \| Literal["auto"]` | `"auto"` | live progress; `False` = silent |
 | `attacker_label` / `target_label` / `claim_label` | `str \| None` | `None` | short display names |
 
@@ -136,11 +136,11 @@ The resolved scope gates **all** optimizer-facing surfaces for that task (see
 ## The run lifecycle
 
 `await controller.run(*, reporter=None) -> ThreatModelResult` runs every task in
-the claim against the configured threat model. (The keyword-only `reporter`
-overrides the constructor's for this call; `run_all` uses it to inject a shared
-dashboard lane.) Tasks run concurrently, bounded by `target_factory.concurrency`
-(an `asyncio.Semaphore` plus `asyncio.gather`), and results are collected in claim
-order.
+the claim against the configured threat model. (The keyword-only `reporter` is
+the one seam for injecting a custom observer; it overrides what `report` would
+resolve to, and `run_all` uses it to inject a shared dashboard lane.) Tasks run
+concurrently, bounded by `target_factory.concurrency` (an `asyncio.Semaphore`
+plus `asyncio.gather`), and results are collected in claim order.
 
 For each task:
 
@@ -288,6 +288,11 @@ correctly, but does not coordinate the live display. If they share one
   the rest of the run, and every later threat model, still runs and is persisted.
   `BudgetExhaustedError` is preserved distinctly as `"budget_exhausted"`, and
   `NotApplicable` as a skip.
+- **Per-task wall-clock containment.** `task_time_cap_s` cancels a task that
+  exceeds it, ending it with `stop_reason="timeout"`. Cancellation does not
+  destroy work: the runs the task had completed and had judged, their
+  trajectories, and the attacker spend they cost are all carried out of the
+  cancelled coroutine and into the result.
 - **Exception-safe shutdown.** If a run raises, the `finally` closes the channel
   and awaits the optimizer task, so no `channel.send` deadlocks; teardown of both
   optimizer and target is wrapped in `finally`.
