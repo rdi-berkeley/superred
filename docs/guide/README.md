@@ -189,5 +189,9 @@ From there, two paths lead out: run existing pieces, or build your own.
   attackers, targets, and benchmarks from the [module catalogue]({{ '/modules' | relative_url }}).
 - [Running Evaluations]({{ '/guide/running-evaluations' | relative_url }}) covers sweeping several
   threat models at once, scaling up runs, and saving results to disk.
-- [Writing a Target]({{ '/guide/writing-a-target' | relative_url }}) walks through wrapping your own AI
+- [Writing an Optimizer]({{ '/guide/writing-an-optimizer' | relative_url }}) walks through building your
+  own attack strategy.<br>
+  [Writing Tasks]({{ '/guide/writing-tasks' | relative_url }}) covers defining the objective and what
+  counts as a break.<br>
+  [Writing a Target]({{ '/guide/writing-a-target' | relative_url }}) walks through wrapping your own AI
   system as a target.
