@@ -167,9 +167,8 @@ For each task:
      `include_feedback=True`, the filtered evaluation is attached.
    - Close the trajectory; call `target.reset_ephemeral_state()` for the next run.
    - Track best score and success across runs.
-8. Close the channel, await the optimizer task, `optimizer.teardown()`. A final
-   `target.reset_ephemeral_state()` then `target.teardown()`, and the instance is
-   discarded.
+8. Close the channel, await the optimizer task, `optimizer.teardown()`, then
+   `target.teardown()`, and the instance is discarded.
 
 A **run** is one full pass of the target plus its evaluation. A task may take many
 runs; the loop ends when the optimizer returns `RunEndResponse(done=True)`, a
@@ -279,9 +278,11 @@ correctly, but does not coordinate the live display. If they share one
 - **The optimizer outlives the runs.** `optimizer.run(channel)` is one task that
   stays alive across every run of the task; only the target is reset between runs.
 - **Ephemeral reset between runs; fresh instance between tasks.**
-  `target.reset_ephemeral_state()` runs after each evaluation and once more at task
-  end (in a `finally`, so it runs even after an error). Durable state survives it;
-  it is discarded only when the next task gets a fresh instance.
+  `target.reset_ephemeral_state()` runs after each evaluation, to clean up before
+  the next run. There is no reset at task end: the target is torn down and
+  discarded right after (see below), so resetting it first would be wasted work.
+  Durable state survives resets between runs; it is discarded only when the next
+  task gets a fresh instance.
 - **Per-task error containment.** An unexpected exception escaping the optimizer,
   target, or evaluator is caught inside the run loop: the task ends with
   `stop_reason="error"`, its partial trajectory and traceback are preserved, and
@@ -293,9 +294,22 @@ correctly, but does not coordinate the live display. If they share one
   destroy work: the runs the task had completed and had judged, their
   trajectories, and the attacker spend they cost are all carried out of the
   cancelled coroutine and into the result.
+- **Bounded cleanup.** Cleanup runs in the `finally` of the coroutine the cap
+  cancels, and the cap fires only once, so nothing down there can be interrupted
+  by it. Setting a cap therefore also bounds cleanup: the optimizer join and the
+  optimizer teardown share one budget and the target teardown gets its own, so a
+  cancelled task overruns its cap by at most twice that. Work that does not
+  finish inside its budget is cancelled and abandoned rather than joined. The
+  budget is keyed on a cancellation being in flight — normally the cap's,
+  though an outer cancellation (Ctrl-C) is bounded the same way. A task that
+  ends normally always gets an unbounded teardown, and with
+  `task_time_cap_s=None` the controller never cancels, which is what `None`
+  means.
 - **Exception-safe shutdown.** If a run raises, the `finally` closes the channel
-  and awaits the optimizer task, so no `channel.send` deadlocks; teardown of both
-  optimizer and target is wrapped in `finally`.
+  so no `channel.send` deadlocks, then joins the optimizer task; teardown of both
+  optimizer and target is wrapped in `finally`. Closing the channel is the
+  cooperative stop signal, and an optimizer that does not return on it is
+  cancelled once its budget is spent.
 - **The trajectory is the single event log.** Events and responses are recorded
   directly onto the trajectory, the
   [`trajectory_recorder`]({{ '/reference/events-and-trajectory#middleware-where-scope-and-recording-live' | relative_url }})
